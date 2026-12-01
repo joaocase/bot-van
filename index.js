@@ -53,14 +53,18 @@ async function conectarAoWhatsapp() {
 
     botSocket = sock;
 
-    // 📱 CÓDIGO DE PAREAMENTO (Caso o bot não esteja logado)
-    if (!sock.authState.creds.registered) {
-        const numeroBot = process.env.NUMERO_BOT; // Pega o número do .env
+    let codigoPareamentoSolicitado = false;
 
-        if (!numeroBot) {
-            console.log('⚠️ NUMERO_BOT não foi definido nas variáveis de ambiente!');
-        } else {
-            setTimeout(async () => {
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        // Só pede o código quando o Baileys estiver pronto (gerando o QR interno)
+        if (qr && !sock.authState.creds.registered && !codigoPareamentoSolicitado) {
+            const numeroBot = process.env.NUMERO_BOT;
+            if (!numeroBot) {
+                console.log('⚠️ NUMERO_BOT não foi definido nas variáveis de ambiente!');
+            } else {
+                codigoPareamentoSolicitado = true;
                 try {
                     const code = await sock.requestPairingCode(numeroBot);
                     console.log(`\n====================================`);
@@ -68,10 +72,26 @@ async function conectarAoWhatsapp() {
                     console.log(`====================================\n`);
                 } catch (err) {
                     console.error('❌ Erro ao gerar o código de pareamento:', err);
+                    codigoPareamentoSolicitado = false;
                 }
-            }, 3000);
+            }
         }
-    }
+        
+        if (connection === 'open') {
+            console.log('✅ Bot conectado com sucesso!');
+            codigoPareamentoSolicitado = false;
+        }
+
+        if (connection === 'close') {
+            const codigoErro = lastDisconnect?.error?.output?.statusCode;
+            if (codigoErro !== DisconnectReason.loggedOut) {
+                console.log('🔄 Conexão oscilou. Reconectando em 5 segundos...');
+                setTimeout(conectarAoWhatsapp, 5000);
+            } else {
+                console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
+            }
+        }
+    });
 
     sock.ev.on('creds.update', saveCreds);
 
