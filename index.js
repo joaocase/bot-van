@@ -48,7 +48,7 @@ async function conectarAoWhatsapp() {
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: ['Ubuntu', 'Chrome', '20.0.04'], // Obrigatório para Pairing Code estável
+        browser: ['Mac OS', 'Safari', '14.4.1'], // Resolve o erro 405 no Pairing Code
         syncFullHistory: false
     });
 
@@ -61,7 +61,6 @@ async function conectarAoWhatsapp() {
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect } = update;
 
-        // Dispara assim que começa a conectar, se ainda não estiver logado
         if (connection === 'connecting' && !sock.authState.creds.registered && !codigoPareamentoSolicitado) {
             const numeroBot = process.env.NUMERO_BOT;
             if (!numeroBot) {
@@ -70,17 +69,17 @@ async function conectarAoWhatsapp() {
                 codigoPareamentoSolicitado = true;
                 setTimeout(async () => {
                     try {
-                        // Garante que só tem números (ex: 5587999999999)
                         const numeroLimpo = numeroBot.replace(/\D/g, '');
                         const code = await sock.requestPairingCode(numeroLimpo);
                         console.log(`\n====================================`);
                         console.log(`📱 CÓDIGO DE PAREAMENTO: ${code}`);
+                        console.log(`⏳ Você tem 45 segundos para digitar no celular...`);
                         console.log(`====================================\n`);
                     } catch (err) {
                         console.error('❌ Erro ao gerar o código:', err.message);
                         codigoPareamentoSolicitado = false;
                     }
-                }, 2000);
+                }, 3000);
             }
         }
         
@@ -91,11 +90,13 @@ async function conectarAoWhatsapp() {
 
         if (connection === 'close') {
             const codigoErro = lastDisconnect?.error?.output?.statusCode;
-            console.log(`⚠️ Motivo da queda (Status Code): ${codigoErro}`); // Ajuda a diagnosticar se cair
+            console.log(`⚠️ Motivo da queda (Status Code): ${codigoErro}`);
 
             if (codigoErro !== DisconnectReason.loggedOut) {
-                console.log('🔄 Reconectando em 5 segundos...');
-                setTimeout(conectarAoWhatsapp, 5000);
+                // Se ainda não logou, espera 45s para dar tempo de digitar o código; se já logou, reconecta em 5s
+                const tempoEspera = !sock.authState.creds.registered ? 45000 : 5000;
+                console.log(`🔄 Reconectando em ${tempoEspera / 1000} segundos...`);
+                setTimeout(conectarAoWhatsapp, tempoEspera);
             } else {
                 console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
             }
