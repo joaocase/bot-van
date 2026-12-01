@@ -53,6 +53,8 @@ async function conectarAoWhatsapp() {
 
     botSocket = sock;
 
+    sock.ev.on('creds.update', saveCreds);
+
     let codigoPareamentoSolicitado = false;
 
     sock.ev.on('connection.update', async (update) => {
@@ -93,25 +95,6 @@ async function conectarAoWhatsapp() {
         }
     });
 
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update;
-        
-        if (connection === 'open') {
-            console.log('✅ Bot conectado com sucesso!');
-        }
-
-        if (connection === 'close') {
-            const codigoErro = lastDisconnect?.error?.output?.statusCode;
-            if (codigoErro !== DisconnectReason.loggedOut) {
-                console.log('🔄 Conexão oscilou. Reconectando em 5 segundos...');
-                setTimeout(conectarAoWhatsapp, 5000);
-            } else {
-                console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
-            }
-        }
-    });
 
     sock.ev.on('messages.upsert', async (m) => {
         const msg = m.messages[0];
