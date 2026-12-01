@@ -1,14 +1,13 @@
-require('dotenv').config();
-const { 
-    default: makeWASocket, 
+import 'dotenv/config';
+import makeWASocket, { 
     useMultiFileAuthState, 
     DisconnectReason, 
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     Browsers
-} = require('@whiskeysockets/baileys');
-const pino = require('pino');
-const qrcode = require('qrcode-terminal');
-const express = require('express');
+} from '@whiskeysockets/baileys';
+import pino from 'pino';
+import qrcode from 'qrcode-terminal';
+import express from 'express';
 
 // 1. SERVIDOR WEB PARA O RENDER NÃO DORMIR
 const app = express();
@@ -38,28 +37,27 @@ const NUMEROS_AUTORIZADOS = [
 let tituloLista = "*LISTA*";
 let listaEstudantes = []; 
 
+// Função auxiliar para remover acentos (ex: Júlia -> julia)
+const semAcento = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 async function conectarAoWhatsapp() {
     const { state, saveCreds } = await useMultiFileAuthState('pasta_sessao');
-
-    const { version, isLatest } = await fetchLatestBaileysVersion();
-    console.log(`🌐 Usando WhatsApp Web v${version.join('.')}` + (isLatest ? ' (Mais recente)' : ''));
+    const { version, isLatest } = await fetchLatestWaWebVersion();
+    console.log('Versão detectada:', version, 'É a mais recente?', isLatest);
 
     const sock = makeWASocket({
-        version,
+        version: isLatest ? version : [2, 3000, 1034074495],
         auth: state,
         logger: pino({ level: 'silent' }),
-        printQRInTerminal: false,
+        browser: Browsers.macOS('Desktop'),
         syncFullHistory: false
     });
-
-    botSocket = sock;
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
 
-        // 📱 GERA O QR CODE NO TERMINAL/LOGS QUANDO PRECISAR LOGAR
         if (qr) {
             console.log('\n📲 Escaneie o QR Code abaixo no WhatsApp Business:');
             qrcode.generate(qr, { small: true });
@@ -70,146 +68,152 @@ async function conectarAoWhatsapp() {
         }
 
         if (connection === 'close') {
-            const codigoErro = lastDisconnect?.error?.output?.statusCode;
-            if (codigoErro !== DisconnectReason.loggedOut) {
-                console.log('🔄 Conexão oscilou. Reconectando em 5 segundos...');
-                setTimeout(conectarAoWhatsapp, 5000);
-            } else {
-                console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const mensagemErro = lastDisconnect?.error?.message || 'Sem detalhe';
+            console.log(`⚠️ Queda (${statusCode}): ${mensagemErro}`);
+
+            if (statusCode !== DisconnectReason.loggedOut) {
+                setTimeout(conectarAoWhatsapp, 8000);
             }
         }
     });
 
-
     sock.ev.on('messages.upsert', async (m) => {
-        const msg = m.messages[0];
-        if (!msg.message) return;
+        for (const msg of m.messages) {
+            if (!msg.message) continue;
 
-        const chatId = msg.key.remoteJid;
-        console.log("📢 MENSAGEM RECEBIDA DO ID:", chatId);
+            const chatId = msg.key.remoteJid;
+            console.log("📢 MENSAGEM RECEBIDA DO ID:", chatId);
 
-        // NOVO: Capta o número de quem enviou a mensagem
-        let numeroRemetente = msg.key.participant || msg.key.remoteJid;
+            // 🛡️ A TRAVA DO GRUPO OFICIAL
+            if (chatId !== GRUPO_VAN_ID) continue;
 
-        console.log("👤 REMETENTE EXATO:", numeroRemetente);
+            let numeroRemetente = msg.key.participant || msg.key.remoteJid;
+            console.log("👤 REMETENTE EXATO:", numeroRemetente);
 
-        // Se a mensagem for sua (do dono do bot), pega o seu ID oficial
-        if (msg.key.fromMe) {
-            numeroRemetente = sock.user.id;
-        }
+            if (msg.key.fromMe) {
+                numeroRemetente = sock.user.id;
+            }
 
-        // Tira o sufixo fantasma de múltiplos aparelhos (ex: remove o ":16" ou ":20")
-        numeroRemetente = numeroRemetente.replace(/:[0-9]+/, '');
+            numeroRemetente = numeroRemetente.replace(/:[0-9]+/, '');
 
-        // 🛡️ A TRAVA (Deixe comentada com // enquanto testa no privado)
-        if (chatId !== GRUPO_VAN_ID) return;
+            // Desembrulha mensagens temporárias ou encaminhadas de iPhone/Android
+            const conteudoMsg = msg.message?.ephemeralMessage?.message 
+                || msg.message?.viewOnceMessage?.message 
+                || msg.message;
 
-        const texto = msg.message.conversation || msg.message.extendedTextMessage?.text;
-        if (!texto) return;
+            const texto = conteudoMsg?.conversation || conteudoMsg?.extendedTextMessage?.text;
+            if (!texto) continue;
 
-        const comando = texto.trim();
+            const comando = texto.trim();
 
-        // ℹ️ 1. COMANDO DE AJUDA / MANUAL
-        if (comando.toLowerCase() === '!ajuda' || comando.toLowerCase() === '!comandos') {
-            const textoAjuda = `🤖 *MANUAL DA VAN* 🚐\n\n` +
-                `Veja como usar a lista automática:\n\n` +
-                `📋 *ABRIR A LISTA (Motorista)*\n` +
-                `Basta digitar apenas a palavra *Lista*.\n` +
-                `_(A data do dia será colocada automaticamente!)_\n\n` +
-                `➕ *ENTRAR NA VAN*\n` +
-                `Use *+* e seu nome (pode colocar o local de embarque ou ida/volta).\n` +
-                `Ex: _+João (Centro)_ ou _+Maria (ida)_\n\n` +
-                `➖ *SAIR DA VAN*\n` +
-                `Use *-* e o seu *número* na lista ou nome.\n` +
-                `Ex: _-2_ ou _-João_\n\n` +
-                `✅ *TÔ PRONTO!*\n` +
-                `Mande um *✅* com o seu *número* na lista ou nome.\n` +
-                `Ex: _✅ 2_ ou _Maria ✅_`;
+            // ℹ️ 1. COMANDO DE AJUDA / MANUAL
+            if (comando.toLowerCase() === '!ajuda' || comando.toLowerCase() === '!comandos') {
+                const textoAjuda = `🤖 *MANUAL DA VAN* 🚐\n\n` +
+                    `Veja como usar a lista automática:\n\n` +
+                    `📋 *ABRIR A LISTA (Motorista)*\n` +
+                    `Basta digitar apenas a palavra *Lista*.\n` +
+                    `_(A data do dia será colocada automaticamente!)_\n\n` +
+                    `➕ *ENTRAR NA VAN*\n` +
+                    `Use *+* e seu nome (pode colocar o local de embarque ou ida/volta).\n` +
+                    `Ex: _+João (Centro)_ ou _+Maria (ida)_\n\n` +
+                    `➖ *SAIR DA VAN*\n` +
+                    `Use *-* e o seu *número* na lista ou nome.\n` +
+                    `Ex: _-2_ ou _-João_\n\n` +
+                    `✅ *TÔ PRONTO!*\n` +
+                    `Mande um *✅* com o seu *número* na lista ou nome.\n` +
+                    `Ex: _✅ 2_ ou _Maria ✅_`;
+                    
+                await sock.sendMessage(chatId, { text: textoAjuda });
+                continue;
+            }
+
+            // 🟢 2. O GATILHO DO MOTORISTA
+            if (comando.toLowerCase().startsWith('lista')) {
+                if (!NUMEROS_AUTORIZADOS.includes(numeroRemetente)) {
+                    continue; 
+                }
+
+                const hoje = new Date();
+                const dataFormatada = hoje.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+
+                tituloLista = `*LISTA (${dataFormatada})*`; 
+                listaEstudantes = [];
+                await enviarLista(sock, chatId);
+                continue; 
+            }
+
+            // 🔵 3. COMANDO PARA ADICIONAR
+            if (comando.startsWith('+')) {
+                const textoAluno = comando.substring(1).trim(); 
+                if (textoAluno === '') continue;
+
+                if (!listaEstudantes.some(e => e.textoOriginal.toLowerCase() === textoAluno.toLowerCase())) {
+                    listaEstudantes.push({ textoOriginal: textoAluno, pronto: false });
+                    await enviarLista(sock, chatId);
+                }
+                continue;
+            }
+
+            // 🔴 4. COMANDO PARA REMOVER
+            if (comando.startsWith('-')) {
+                const argLimpo = semAcento(comando.substring(1).trim().toLowerCase());
+                if (argLimpo === '') continue;
+
+                const tamanhoAntigo = listaEstudantes.length;
+
+                if (!isNaN(argLimpo)) {
+                    const indexReal = parseInt(argLimpo) - 1; 
+                    if (indexReal >= 0 && indexReal < listaEstudantes.length) {
+                        listaEstudantes.splice(indexReal, 1); 
+                    }
+                } else {
+                    const indexEncontrado = listaEstudantes.findIndex(e => {
+                        const txtLimpo = semAcento(e.textoOriginal.toLowerCase());
+                        return txtLimpo === argLimpo || txtLimpo.startsWith(argLimpo);
+                    });
+
+                    if (indexEncontrado !== -1) {
+                        listaEstudantes.splice(indexEncontrado, 1);
+                    }
+                }
                 
-            await sock.sendMessage(chatId, { text: textoAjuda });
-            return;
-        }
-
-        // 🟢 2. O GATILHO DO MOTORISTA (Agora com data automática e trava!)
-        if (comando.toLowerCase().startsWith('lista')) {
-            
-            // TRAVA: Se o número não estiver na nossa lista VIP, ignora silenciosamente
-            if (!NUMEROS_AUTORIZADOS.includes(numeroRemetente)) {
-                return; 
-            }
-
-            const hoje = new Date();
-            // Força o fuso horário de Brasília para não dar erro se a nuvem estiver noutro país
-            const dataFormatada = hoje.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
-
-            tituloLista = `*LISTA (${dataFormatada})*`; 
-            listaEstudantes = []; // Zera a lista do dia anterior
-            await enviarLista(sock, chatId);
-            return; 
-        }
-
-        // 🔵 3. COMANDO PARA ADICIONAR
-        if (comando.startsWith('+')) {
-            const textoAluno = comando.substring(1).trim(); 
-            if (textoAluno === '') return;
-
-            if (!listaEstudantes.some(e => e.textoOriginal.toLowerCase() === textoAluno.toLowerCase())) {
-                listaEstudantes.push({ textoOriginal: textoAluno, pronto: false });
-                await enviarLista(sock, chatId);
-            }
-        }
-
-        // 🔴 4. COMANDO PARA REMOVER
-        if (comando.startsWith('-')) {
-            const arg = comando.substring(1).trim().toLowerCase();
-            if (arg === '') return;
-
-            const tamanhoAntigo = listaEstudantes.length;
-
-            if (!isNaN(arg)) {
-                const indexReal = parseInt(arg) - 1; 
-                if (indexReal >= 0 && indexReal < listaEstudantes.length) {
-                    listaEstudantes.splice(indexReal, 1); 
+                if (listaEstudantes.length !== tamanhoAntigo) {
+                    await enviarLista(sock, chatId);
                 }
-            } else {
-                const indexEncontrado = listaEstudantes.findIndex(e => {
-                    const txt = e.textoOriginal.toLowerCase();
-                    return txt === arg || txt.startsWith(arg + ' ');
-                });
+                continue;
+            }
 
-                if (indexEncontrado !== -1) {
-                    listaEstudantes.splice(indexEncontrado, 1);
+            // ✅ 5. COMANDO DE PRONTO
+            const emojisPronto = ['✅', '✔️', '☑️'];
+            const temEmojiPronto = emojisPronto.some(emoji => comando.includes(emoji));
+
+            if (temEmojiPronto) {
+                let arg = comando;
+                emojisPronto.forEach(emoji => { arg = arg.replaceAll(emoji, ''); });
+                arg = arg.replace(/[\uFE0F\u200B]/g, '').trim().toLowerCase();
+                
+                const argLimpo = semAcento(arg);
+                if (argLimpo === '') continue;
+
+                let estudante = null;
+
+                if (!isNaN(argLimpo)) {
+                    const indexReal = parseInt(argLimpo) - 1;
+                    if (indexReal >= 0 && indexReal < listaEstudantes.length) {
+                        estudante = listaEstudantes[indexReal];
+                    }
+                } else {
+                    estudante = listaEstudantes.find(e => {
+                        const txtLimpo = semAcento(e.textoOriginal.toLowerCase());
+                        return txtLimpo === argLimpo || txtLimpo.startsWith(argLimpo);
+                    });
                 }
-            }
-            
-            if (listaEstudantes.length !== tamanhoAntigo) {
-                await enviarLista(sock, chatId);
-            }
-        }
-
-        // ✅ 5. COMANDO DE PRONTO
-        if (comando.includes('✅')) {
-            const arg = comando.replace('✅', '').trim().toLowerCase();
-            if (arg === '') return;
-
-            let estudante = null;
-
-            if (!isNaN(arg)) {
-                const indexReal = parseInt(arg) - 1;
-                if (indexReal >= 0 && indexReal < listaEstudantes.length) {
-                    estudante = listaEstudantes[indexReal];
+                
+                if (estudante) {
+                    estudante.pronto = !estudante.pronto;
+                    await enviarLista(sock, chatId);
                 }
-            } else {
-                estudante = listaEstudantes.find(e => {
-                    const txt = e.textoOriginal.toLowerCase();
-                    return txt === arg || txt.startsWith(arg + ' ');
-                });
-            }
-            
-            // ✨ SE O ESTUDANTE EXISTIR, INVERTE O STATUS DELE (LIGA/DESLIGA)
-            if (estudante) {
-                estudante.pronto = !estudante.pronto; // Se tava sem ✅, coloca. Se tava com ✅, tira.
-                await enviarLista(sock, chatId);
             }
         }
     });
