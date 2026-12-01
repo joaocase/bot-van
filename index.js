@@ -49,8 +49,6 @@ async function conectarAoWhatsapp() {
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: Browsers.macOS('Chrome'),
-        markOnlineOnConnect: false,
         syncFullHistory: false
     });
 
@@ -58,47 +56,24 @@ async function conectarAoWhatsapp() {
 
     sock.ev.on('creds.update', saveCreds);
 
-    let codigoPareamentoSolicitado = false;
+    sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect, qr } = update;
 
-    sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect } = update;
-
-        if (connection === 'connecting' && !sock.authState.creds.registered && !codigoPareamentoSolicitado) {
-            const numeroBot = process.env.NUMERO_BOT;
-            if (!numeroBot) {
-                console.log('⚠️ NUMERO_BOT não foi definido nas variáveis de ambiente!');
-            } else {
-                codigoPareamentoSolicitado = true;
-                setTimeout(async () => {
-                    try {
-                        const numeroLimpo = numeroBot.replace(/\D/g, '');
-                        const code = await sock.requestPairingCode(numeroLimpo);
-                        console.log(`\n====================================`);
-                        console.log(`📱 CÓDIGO DE PAREAMENTO: ${code}`);
-                        console.log(`⏳ Você tem 45 segundos para digitar no celular...`);
-                        console.log(`====================================\n`);
-                    } catch (err) {
-                        console.error('❌ Erro ao gerar o código:', err.message);
-                        codigoPareamentoSolicitado = false;
-                    }
-                }, 3000);
-            }
+        // 📱 GERA O QR CODE NO TERMINAL/LOGS QUANDO PRECISAR LOGAR
+        if (qr) {
+            console.log('\n📲 Escaneie o QR Code abaixo no WhatsApp Business:');
+            qrcode.generate(qr, { small: true });
         }
-        
+
         if (connection === 'open') {
             console.log('✅ Bot conectado com sucesso!');
-            codigoPareamentoSolicitado = false;
         }
 
         if (connection === 'close') {
             const codigoErro = lastDisconnect?.error?.output?.statusCode;
-            console.log(`⚠️ Motivo da queda (Status Code): ${codigoErro}`);
-
             if (codigoErro !== DisconnectReason.loggedOut) {
-                // Se ainda não logou, espera 45s para dar tempo de digitar o código; se já logou, reconecta em 5s
-                const tempoEspera = !sock.authState.creds.registered ? 45000 : 5000;
-                console.log(`🔄 Reconectando em ${tempoEspera / 1000} segundos...`);
-                setTimeout(conectarAoWhatsapp, tempoEspera);
+                console.log('🔄 Conexão oscilou. Reconectando em 5 segundos...');
+                setTimeout(conectarAoWhatsapp, 5000);
             } else {
                 console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
             }
