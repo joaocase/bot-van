@@ -3,7 +3,8 @@ const {
     default: makeWASocket, 
     useMultiFileAuthState, 
     DisconnectReason, 
-    fetchLatestBaileysVersion 
+    fetchLatestBaileysVersion,
+    Browsers
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const qrcode = require('qrcode-terminal');
@@ -48,7 +49,8 @@ async function conectarAoWhatsapp() {
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: ['Mac OS', 'Safari', '14.4.1'], // Resolve o erro 405 no Pairing Code
+        browser: Browsers.macOS('Chrome'),
+        markOnlineOnConnect: false,
         syncFullHistory: false
     });
 
