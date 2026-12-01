@@ -48,6 +48,7 @@ async function conectarAoWhatsapp() {
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
+        browser: ['Ubuntu', 'Chrome', '20.0.04'], // Obrigatório para Pairing Code estável
         syncFullHistory: false
     });
 
@@ -58,24 +59,28 @@ async function conectarAoWhatsapp() {
     let codigoPareamentoSolicitado = false;
 
     sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
+        const { connection, lastDisconnect } = update;
 
-        // Só pede o código quando o Baileys estiver pronto (gerando o QR interno)
-        if (qr && !sock.authState.creds.registered && !codigoPareamentoSolicitado) {
+        // Dispara assim que começa a conectar, se ainda não estiver logado
+        if (connection === 'connecting' && !sock.authState.creds.registered && !codigoPareamentoSolicitado) {
             const numeroBot = process.env.NUMERO_BOT;
             if (!numeroBot) {
                 console.log('⚠️ NUMERO_BOT não foi definido nas variáveis de ambiente!');
             } else {
                 codigoPareamentoSolicitado = true;
-                try {
-                    const code = await sock.requestPairingCode(numeroBot);
-                    console.log(`\n====================================`);
-                    console.log(`📱 CÓDIGO DE PAREAMENTO: ${code}`);
-                    console.log(`====================================\n`);
-                } catch (err) {
-                    console.error('❌ Erro ao gerar o código de pareamento:', err);
-                    codigoPareamentoSolicitado = false;
-                }
+                setTimeout(async () => {
+                    try {
+                        // Garante que só tem números (ex: 5587999999999)
+                        const numeroLimpo = numeroBot.replace(/\D/g, '');
+                        const code = await sock.requestPairingCode(numeroLimpo);
+                        console.log(`\n====================================`);
+                        console.log(`📱 CÓDIGO DE PAREAMENTO: ${code}`);
+                        console.log(`====================================\n`);
+                    } catch (err) {
+                        console.error('❌ Erro ao gerar o código:', err.message);
+                        codigoPareamentoSolicitado = false;
+                    }
+                }, 2000);
             }
         }
         
@@ -86,8 +91,10 @@ async function conectarAoWhatsapp() {
 
         if (connection === 'close') {
             const codigoErro = lastDisconnect?.error?.output?.statusCode;
+            console.log(`⚠️ Motivo da queda (Status Code): ${codigoErro}`); // Ajuda a diagnosticar se cair
+
             if (codigoErro !== DisconnectReason.loggedOut) {
-                console.log('🔄 Conexão oscilou. Reconectando em 5 segundos...');
+                console.log('🔄 Reconectando em 5 segundos...');
                 setTimeout(conectarAoWhatsapp, 5000);
             } else {
                 console.log('❌ Sessão encerrada. Você foi deslogado do WhatsApp pelo celular.');
