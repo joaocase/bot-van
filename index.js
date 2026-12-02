@@ -52,10 +52,10 @@ async function conectarAoWhatsapp() {
     });
 
     // 🔑 PAREAMENTO POR CÓDIGO DE 8 DÍGITOS
-    const numeroBot = process.env.BOT_NUMERO?.replace(/\D/g, '');
+    const numeroBot = process.env.NUMERO_BOT?.replace(/\D/g, '');
     if (!sock.authState.creds.registered) {
         if (!numeroBot) {
-            console.log('❌ ERRO: Adicione a variável BOT_NUMERO no Render/env (ex: 5587999999999)');
+            console.log('❌ ERRO: Adicione a variável NUMERO_BOT no Render/env (ex: 5587999999999)');
         } else {
             setTimeout(async () => {
                 try {
@@ -95,9 +95,7 @@ async function conectarAoWhatsapp() {
             if (!msg.message) continue;
 
             const chatId = msg.key.remoteJid;
-
-            // 🛡️ A TRAVA DO GRUPO OFICIAL
-            if (chatId !== GRUPO_VAN_ID) continue;
+            console.log("📢 MENSAGEM RECEBIDA DO ID:", chatId);
 
             let numeroRemetente = msg.key.participant || msg.key.remoteJid;
 
@@ -106,6 +104,12 @@ async function conectarAoWhatsapp() {
             }
 
             numeroRemetente = numeroRemetente.replace(/:[0-9]+/, '');
+            console.log("👤 REMETENTE EXATO:", numeroRemetente);
+
+
+            // 🛡️ A TRAVA DO GRUPO OFICIAL
+            if (chatId !== GRUPO_VAN_ID) continue;
+
 
             const conteudoMsg = msg.message?.ephemeralMessage?.message 
                 || msg.message?.viewOnceMessage?.message 
