@@ -35,6 +35,23 @@ const NUMEROS_AUTORIZADOS = [
 // 3. VARIÁVEIS GLOBAIS DA VAN
 let tituloLista = "*LISTA*";
 let listaEstudantes = []; 
+let reconexaoTentativa = 0;
+let reconexaoAgendada = false;
+
+const agendarReconexao = (motivo) => {
+    if (reconexaoAgendada) return;
+    reconexaoAgendada = true;
+    reconexaoTentativa += 1;
+    const atraso = Math.min(5000 * (2 ** (reconexaoTentativa - 1)), 5 * 60 * 1000);
+    console.log(`🔄 Nova tentativa em ${Math.round(atraso / 1000)}s (${motivo}; tentativa ${reconexaoTentativa}).`);
+    setTimeout(() => {
+        reconexaoAgendada = false;
+        conectarAoWhatsapp().catch((err) => {
+            console.error('Falha ao iniciar conexão do WhatsApp:', err);
+            agendarReconexao('erro ao inicializar');
+        });
+    }, atraso);
+};
 
 const semAcento = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -43,8 +60,13 @@ async function conectarAoWhatsapp() {
     const { version, isLatest } = await fetchLatestWaWebVersion();
     console.log('Versão detectada:', version, 'É a mais recente?', isLatest);
 
+    // Não use versão fixa antiga: o WhatsApp rejeita o handshake com 405.
+    if (!isLatest) {
+        throw new Error('Não foi possível obter a versão atual do WhatsApp Web; conexão adiada.');
+    }
+
     const sock = makeWASocket({
-        version: isLatest ? version : [2, 3000, 1034074495],
+        version,
         auth: state,
         logger: pino({ level: 'silent' }),
         browser: Browsers.macOS('Chrome'),
@@ -76,6 +98,7 @@ async function conectarAoWhatsapp() {
         const { connection, lastDisconnect } = update;
 
         if (connection === 'open') {
+            reconexaoTentativa = 0;
             console.log('✅ Bot conectado com sucesso!');
         }
 
@@ -84,8 +107,10 @@ async function conectarAoWhatsapp() {
             const mensagemErro = lastDisconnect?.error?.message || 'Sem detalhe';
             console.log(`⚠️ Queda (${statusCode}): ${mensagemErro}`);
 
-            if (statusCode !== DisconnectReason.loggedOut) {
-                setTimeout(conectarAoWhatsapp, 8000);
+            if (statusCode === DisconnectReason.loggedOut) {
+                console.error('Sessão encerrada pelo WhatsApp. É necessário vincular o aparelho novamente.');
+            } else {
+                agendarReconexao(`queda ${statusCode ?? 'sem código'}`);
             }
         }
     });
@@ -247,4 +272,7 @@ async function enviarLista(sock, chatId) {
     await sock.sendMessage(chatId, { text: textoLista });
 }
 
-conectarAoWhatsapp();
+conectarAoWhatsapp().catch((err) => {
+    console.error('Falha ao iniciar conexão do WhatsApp:', err);
+    agendarReconexao('erro ao inicializar');
+});
