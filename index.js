@@ -6,39 +6,14 @@ import makeWASocket, {
     Browsers
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import qrcode from 'qrcode-terminal';
 import express from 'express';
 
-// 1. SERVIDOR WEB PARA O RENDER NÃO DORMIR + ROTA DE QR CODE
+// 1. SERVIDOR WEB PARA O RENDER NÃO DORMIR
 const app = express();
 const PORT = process.env.PORT || 3000;
-let qrAtual = null;
-let botConectado = false;
 
 app.get('/', (req, res) => {
-    if (botConectado) {
-        return res.send('<h1>Bot da Van está online! 🚐✅</h1>');
-    }
-    res.send('<h1>Bot aguardando conexão...</h1><p>Acesse <a href="/qr">/qr</a> para escanear o código.</p>');
-});
-
-// Rota visual para escanear o QR Code sem distorção de fonte do Render
-app.get('/qr', (req, res) => {
-    if (botConectado) {
-        return res.send('<h1>✅ Bot já está conectado! Não precisa escanear.</h1>');
-    }
-    if (!qrAtual) {
-        return res.send('<h1>⏳ Gerando QR Code... Atualize a página em 5 segundos.</h1><script>setTimeout(()=>location.reload(), 5000)</script>');
-    }
-    const qrUrl = `https://qrserver.com{encodeURIComponent(qrAtual)}`;
-    res.send(`
-        <div style="font-family: sans-serif; text-align: center; margin-top: 40px;">
-            <h2>📲 Escaneie no WhatsApp (Aparelhos Conectados)</h2>
-            <img src="${qrUrl}" alt="QR Code WhatsApp" style="border: 10px solid #fff; box-shadow: 0 0 10px rgba(0,0,0,0.2);" />
-            <p>A página atualiza sozinha a cada 15 segundos.</p>
-            <script>setTimeout(()=>location.reload(), 15000)</script>
-        </div>
-    `);
+    res.send('Bot da Van está online! 🚐');
 });
 
 app.listen(PORT, () => {
@@ -72,43 +47,39 @@ async function conectarAoWhatsapp() {
         version: isLatest ? version : [2, 3000, 1034074495],
         auth: state,
         logger: pino({ level: 'silent' }),
-        browser: Browsers.macOS('Desktop'),
+        browser: Browsers.macOS('Chrome'),
         syncFullHistory: false
     });
 
-    // 📱 OPÇÃO DE PAREAMENTO POR CÓDIGO DE 8 DÍGITOS (Se BOT_NUMERO estiver no .env/Render)
+    // 🔑 PAREAMENTO POR CÓDIGO DE 8 DÍGITOS
     const numeroBot = process.env.BOT_NUMERO?.replace(/\D/g, '');
-    if (numeroBot && !sock.authState.creds.registered) {
-        setTimeout(async () => {
-            try {
-                const code = await sock.requestPairingCode(numeroBot);
-                console.log(`\n🔑 CÓDIGO DE PAREAMENTO (8 DÍGITOS): ${code}\n`);
-            } catch (err) {
-                console.log('Erro ao gerar código de pareamento:', err.message);
-            }
-        }, 4000);
+    if (!sock.authState.creds.registered) {
+        if (!numeroBot) {
+            console.log('❌ ERRO: Adicione a variável BOT_NUMERO no Render/env (ex: 5587999999999)');
+        } else {
+            setTimeout(async () => {
+                try {
+                    const code = await sock.requestPairingCode(numeroBot);
+                    console.log(`\n========================================`);
+                    console.log(`🔑 CÓDIGO DE PAREAMENTO: ${code}`);
+                    console.log(`========================================\n`);
+                } catch (err) {
+                    console.log('Erro ao gerar código de pareamento:', err.message);
+                }
+            }, 4000);
+        }
     }
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect, qr } = update;
-
-        if (qr) {
-            qrAtual = qr;
-            botConectado = false;
-            console.log('\n📲 QR Code gerado! Acesse a rota /qr do seu site no Render ou escaneie abaixo:');
-            qrcode.generate(qr, { small: true });
-        }
+        const { connection, lastDisconnect } = update;
 
         if (connection === 'open') {
-            qrAtual = null;
-            botConectado = true;
             console.log('✅ Bot conectado com sucesso!');
         }
 
         if (connection === 'close') {
-            botConectado = false;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             const mensagemErro = lastDisconnect?.error?.message || 'Sem detalhe';
             console.log(`⚠️ Queda (${statusCode}): ${mensagemErro}`);
@@ -259,7 +230,6 @@ async function conectarAoWhatsapp() {
 
 async function enviarLista(sock, chatId) {
     if (listaEstudantes.length === 0) {
-
         await sock.sendMessage(chatId, { text: `${tituloLista} 🚐\n\n_(Ainda não há passageiros)_` });
         return;
     }
