@@ -9,12 +9,36 @@ import pino from 'pino';
 import qrcode from 'qrcode-terminal';
 import express from 'express';
 
-// 1. SERVIDOR WEB PARA O RENDER NÃO DORMIR
+// 1. SERVIDOR WEB PARA O RENDER NÃO DORMIR + ROTA DE QR CODE
 const app = express();
 const PORT = process.env.PORT || 3000;
+let qrAtual = null;
+let botConectado = false;
 
 app.get('/', (req, res) => {
-    res.send('Bot da Van está online! 🚐');
+    if (botConectado) {
+        return res.send('<h1>Bot da Van está online! 🚐✅</h1>');
+    }
+    res.send('<h1>Bot aguardando conexão...</h1><p>Acesse <a href="/qr">/qr</a> para escanear o código.</p>');
+});
+
+// Rota visual para escanear o QR Code sem distorção de fonte do Render
+app.get('/qr', (req, res) => {
+    if (botConectado) {
+        return res.send('<h1>✅ Bot já está conectado! Não precisa escanear.</h1>');
+    }
+    if (!qrAtual) {
+        return res.send('<h1>⏳ Gerando QR Code... Atualize a página em 5 segundos.</h1><script>setTimeout(()=>location.reload(), 5000)</script>');
+    }
+    const qrUrl = `https://qrserver.com{encodeURIComponent(qrAtual)}`;
+    res.send(`
+        <div style="font-family: sans-serif; text-align: center; margin-top: 40px;">
+            <h2>📲 Escaneie no WhatsApp (Aparelhos Conectados)</h2>
+            <img src="${qrUrl}" alt="QR Code WhatsApp" style="border: 10px solid #fff; box-shadow: 0 0 10px rgba(0,0,0,0.2);" />
+            <p>A página atualiza sozinha a cada 15 segundos.</p>
+            <script>setTimeout(()=>location.reload(), 15000)</script>
+        </div>
+    `);
 });
 
 app.listen(PORT, () => {
@@ -37,7 +61,6 @@ const NUMEROS_AUTORIZADOS = [
 let tituloLista = "*LISTA*";
 let listaEstudantes = []; 
 
-// Função auxiliar para remover acentos (ex: Júlia -> julia)
 const semAcento = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 async function conectarAoWhatsapp() {
@@ -53,21 +76,39 @@ async function conectarAoWhatsapp() {
         syncFullHistory: false
     });
 
+    // 📱 OPÇÃO DE PAREAMENTO POR CÓDIGO DE 8 DÍGITOS (Se BOT_NUMERO estiver no .env/Render)
+    const numeroBot = process.env.BOT_NUMERO?.replace(/\D/g, '');
+    if (numeroBot && !sock.authState.creds.registered) {
+        setTimeout(async () => {
+            try {
+                const code = await sock.requestPairingCode(numeroBot);
+                console.log(`\n🔑 CÓDIGO DE PAREAMENTO (8 DÍGITOS): ${code}\n`);
+            } catch (err) {
+                console.log('Erro ao gerar código de pareamento:', err.message);
+            }
+        }, 4000);
+    }
+
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
-            console.log('\n📲 Escaneie o QR Code abaixo no WhatsApp Business:');
+            qrAtual = qr;
+            botConectado = false;
+            console.log('\n📲 QR Code gerado! Acesse a rota /qr do seu site no Render ou escaneie abaixo:');
             qrcode.generate(qr, { small: true });
         }
 
         if (connection === 'open') {
+            qrAtual = null;
+            botConectado = true;
             console.log('✅ Bot conectado com sucesso!');
         }
 
         if (connection === 'close') {
+            botConectado = false;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             const mensagemErro = lastDisconnect?.error?.message || 'Sem detalhe';
             console.log(`⚠️ Queda (${statusCode}): ${mensagemErro}`);
@@ -83,13 +124,11 @@ async function conectarAoWhatsapp() {
             if (!msg.message) continue;
 
             const chatId = msg.key.remoteJid;
-            console.log("📢 MENSAGEM RECEBIDA DO ID:", chatId);
 
             // 🛡️ A TRAVA DO GRUPO OFICIAL
             if (chatId !== GRUPO_VAN_ID) continue;
 
             let numeroRemetente = msg.key.participant || msg.key.remoteJid;
-            console.log("👤 REMETENTE EXATO:", numeroRemetente);
 
             if (msg.key.fromMe) {
                 numeroRemetente = sock.user.id;
@@ -97,7 +136,6 @@ async function conectarAoWhatsapp() {
 
             numeroRemetente = numeroRemetente.replace(/:[0-9]+/, '');
 
-            // Desembrulha mensagens temporárias ou encaminhadas de iPhone/Android
             const conteudoMsg = msg.message?.ephemeralMessage?.message 
                 || msg.message?.viewOnceMessage?.message 
                 || msg.message;
@@ -221,6 +259,7 @@ async function conectarAoWhatsapp() {
 
 async function enviarLista(sock, chatId) {
     if (listaEstudantes.length === 0) {
+
         await sock.sendMessage(chatId, { text: `${tituloLista} 🚐\n\n_(Ainda não há passageiros)_` });
         return;
     }
