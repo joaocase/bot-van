@@ -57,12 +57,26 @@ const semAcento = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 async function conectarAoWhatsapp() {
     const { state, saveCreds } = await useMultiFileAuthState('pasta_sessao');
-    const { version, isLatest } = await fetchLatestWaWebVersion();
+    const { version, isLatest, error: erroVersao } = await fetchLatestWaWebVersion({
+        headers: {
+            accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+            'accept-language': 'en-US,en;q=0.9',
+            'cache-control': 'no-cache',
+            'sec-ch-ua': '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"',
+            'sec-ch-ua-mobile': '?0',
+            'sec-ch-ua-platform': '"Linux"',
+            'sec-fetch-dest': 'document',
+            'sec-fetch-mode': 'navigate',
+            'sec-fetch-site': 'none',
+            'upgrade-insecure-requests': '1'
+        }
+    });
     console.log('Versão detectada:', version, 'É a mais recente?', isLatest);
 
     // Não use versão fixa antiga: o WhatsApp rejeita o handshake com 405.
     if (!isLatest) {
-        throw new Error('Não foi possível obter a versão atual do WhatsApp Web; conexão adiada.');
+        const detalhe = erroVersao?.message || 'O WhatsApp não retornou client_revision válido.';
+        throw new Error(`Não foi possível obter a versão atual do WhatsApp Web (${detalhe}); conexão adiada.`);
     }
 
     const sock = makeWASocket({
